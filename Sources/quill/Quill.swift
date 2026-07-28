@@ -97,7 +97,14 @@ final class AppController {
                     self?.showTranscription(status)
                 }
             }
-            await transcription.resumePending(root: root)
+
+            let recovered = await Task.detached(priority: .utility) {
+                SessionRecovery.recoverInterrupted(in: root)
+            }.value
+            if !recovered.isEmpty {
+                showRecovery(recovered)
+            }
+            await transcription.resumeAtLaunch(root: root, recovered: recovered)
         }
     }
 
@@ -135,7 +142,19 @@ final class AppController {
 
     private func stopSession() {
         guard let session else { return }
-        session.stop()
+        var finalized = true
+        do {
+            try session.stop()
+        } catch {
+            finalized = false
+            FileHandle.standardError.write(Data(
+                "recording finalization failed: \(error)\n".utf8
+            ))
+            notifyUser(
+                title: "quill — recording needs recovery",
+                body: "Audio was saved and will be recovered on the next launch."
+            )
+        }
         let elapsed = Self.format(Date().timeIntervalSince(session.startedAt))
         FileHandle.standardError.write(Data(
             "○ stopped · \(elapsed) · \(session.dir.path)\n".utf8
@@ -145,8 +164,10 @@ final class AppController {
         ticker = nil
         menuBar.update(recording: false, elapsed: nil)
 
-        let dir = session.dir
-        Task { [transcription] in await transcription.enqueue(dir) }
+        if finalized {
+            let dir = session.dir
+            Task { [transcription] in await transcription.enqueue(dir) }
+        }
     }
 
     private func showTranscription(_ status: TranscriptionCoordinator.Status) {
@@ -160,6 +181,20 @@ final class AppController {
         case .failed(let name):
             menuBar.updateTranscription("transcription failed · \(name)")
         }
+    }
+
+    private func showRecovery(_ recovered: [URL]) {
+        let count = recovered.count
+        let noun = count == 1 ? "recording" : "recordings"
+        FileHandle.standardError.write(Data(
+            "recovered \(count) interrupted \(noun)\n".utf8
+        ))
+        notifyUser(
+            title: "quill — recording rescued",
+            body: count == 1
+                ? recovered[0].lastPathComponent
+                : "Recovered \(count) interrupted recordings"
+        )
     }
 
     private func tick() {

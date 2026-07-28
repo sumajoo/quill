@@ -35,6 +35,19 @@ actor TranscriptionCoordinator {
         drainIfIdle()
     }
 
+    /// Recover startup work through one policy boundary. With transcription
+    /// enabled, the filesystem scan queues every pending session, including
+    /// newly recovered ones. Otherwise only recovered sessions run on_stop.
+    func resumeAtLaunch(root: URL, recovered: [URL]) {
+        guard !Config.transcriptionEnabled() else {
+            resumePending(root: root)
+            return
+        }
+        for directory in recovered {
+            runHook(for: directory)
+        }
+    }
+
     /// Scan the recordings root for sessions that finished (meta.json exists)
     /// but were never transcribed. Folder names sort chronologically, so
     /// oldest-first is a name sort.
@@ -170,15 +183,7 @@ actor TranscriptionCoordinator {
     }
 
     private func log(_ dir: URL, _ message: String) {
-        let line = "\(ISO8601DateFormatter().string(from: Date())) \(message)\n"
-        let url = dir.appendingPathComponent("transcribe.log")
-        if let handle = FileHandle(forWritingAtPath: url.path) {
-            handle.seekToEndOfFile()
-            handle.write(Data(line.utf8))
-            try? handle.close()
-        } else {
-            try? Data(line.utf8).write(to: url)
-        }
+        SessionLog.append(message, to: dir)
     }
 
     private func publish(_ status: Status) {
@@ -219,11 +224,14 @@ private struct SessionMeta {
         // tracks start within tens of milliseconds of each other anyway.
         let offsets = json["start_offset_ms"] as? [String: Int] ?? [:]
         var tracks: [Track] = []
-        if let mic = files["mic"] {
-            tracks.append(Track(file: mic, speaker: "me", offsetMs: offsets["mic"] ?? 0))
-        }
-        if let system = files["system"] {
-            tracks.append(Track(file: system, speaker: "them", offsetMs: offsets["system"] ?? 0))
+        for track in RecordingTrack.allCases {
+            if let file = files[track.rawValue] {
+                tracks.append(Track(
+                    file: file,
+                    speaker: track.speaker,
+                    offsetMs: offsets[track.rawValue] ?? 0
+                ))
+            }
         }
         return SessionMeta(tracks: tracks)
     }

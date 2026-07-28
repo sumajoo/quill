@@ -42,7 +42,10 @@ final class SystemAudioRecorder {
     /// Start capturing system audio, encoding AAC into `url` (use a .caf
     /// extension — CAF needs no finalization pass, so a crash mid-meeting
     /// loses nothing already written).
-    func start(writingTo url: URL) throws {
+    func start(
+        writingTo url: URL,
+        onFirstBuffer: @escaping @Sendable (Date) -> Void = { _ in }
+    ) throws {
         guard !isRecording else { return }
 
         let description = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
@@ -59,7 +62,7 @@ final class SystemAudioRecorder {
             let format = try tapStreamFormat()
             try createAggregateDevice(tapUUID: description.uuid)
             file = try makeFile(url: url, format: format)
-            try installIOProc(format: format)
+            try installIOProc(format: format, onFirstBuffer: onFirstBuffer)
         } catch {
             cleanup()
             throw error
@@ -134,11 +137,18 @@ final class SystemAudioRecorder {
         }
     }
 
-    private func installIOProc(format: AVAudioFormat) throws {
+    private func installIOProc(
+        format: AVAudioFormat,
+        onFirstBuffer: @escaping @Sendable (Date) -> Void
+    ) throws {
         var status = AudioDeviceCreateIOProcIDWithBlock(&procID, aggregateID, queue) {
             [weak self] _, inInputData, _, _, _ in
             guard let self, let file = self.file else { return }
-            if self.firstBufferAt == nil { self.firstBufferAt = Date() }
+            if self.firstBufferAt == nil {
+                let date = Date()
+                self.firstBufferAt = date
+                onFirstBuffer(date)
+            }
             guard let buffer = AVAudioPCMBuffer(
                 pcmFormat: format,
                 bufferListNoCopy: inInputData,

@@ -30,6 +30,7 @@ final class MicRecorder: @unchecked Sendable {
     private var engine = AVAudioEngine()
     private var file: AVAudioFile?
     private var url: URL?
+    private var onFirstBuffer: (@Sendable (Date) -> Void)?
     private(set) var isRecording = false
     /// Wall-clock time of the first captured buffer — the track's true start,
     /// used to offset-align the two tracks' transcript timestamps.
@@ -43,9 +44,13 @@ final class MicRecorder: @unchecked Sendable {
 
     /// Start capturing the mic, encoding AAC into `url` (use a .caf extension
     /// — CAF needs no finalization pass, so a crash loses nothing written).
-    func start(writingTo url: URL) throws {
+    func start(
+        writingTo url: URL,
+        onFirstBuffer: @escaping @Sendable (Date) -> Void = { _ in }
+    ) throws {
         guard !isRecording else { return }
         self.url = url
+        self.onFirstBuffer = onFirstBuffer
         try attach(voiceProcessing: Config.micVoiceProcessing())
         isRecording = true
     }
@@ -57,6 +62,7 @@ final class MicRecorder: @unchecked Sendable {
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
         file = nil
+        onFirstBuffer = nil
     }
 
     // MARK: -
@@ -153,7 +159,7 @@ final class MicRecorder: @unchecked Sendable {
         let checkFrames = Int(format.sampleRate)
         input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
             guard let self, let file = self.file else { return }
-            if self.firstBufferAt == nil { self.firstBufferAt = Date() }
+            self.markFirstBuffer()
 
             if !self.livenessSettled {
                 let frames = Int(buffer.frameLength)
@@ -192,7 +198,7 @@ final class MicRecorder: @unchecked Sendable {
         }
         input.installTap(onBus: 0, bufferSize: 4096, format: inputFormat) { [weak self] buffer, _ in
             guard let self, let file = self.file else { return }
-            if self.firstBufferAt == nil { self.firstBufferAt = Date() }
+            self.markFirstBuffer()
             guard let mono = AVAudioPCMBuffer(
                 pcmFormat: monoFormat,
                 frameCapacity: buffer.frameCapacity
@@ -229,5 +235,12 @@ final class MicRecorder: @unchecked Sendable {
             ))
             file = nil
         }
+    }
+
+    private func markFirstBuffer() {
+        guard firstBufferAt == nil else { return }
+        let date = Date()
+        firstBufferAt = date
+        onFirstBuffer?(date)
     }
 }
