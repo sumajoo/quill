@@ -11,14 +11,13 @@ private final class CaptureSourceCheckbox: NSButton {
         action: Selector
     ) {
         self.bundleIdentifier = bundleIdentifier
-        super.init(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        super.init(frame: .zero)
         self.title = title
         self.target = target
         self.action = action
         setButtonType(.switch)
         font = NSFont.menuFont(ofSize: 0)
         focusRingType = .none
-        autoresizingMask = [.width]
     }
 
     @available(*, unavailable)
@@ -230,13 +229,26 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         )
         checkbox.state = state
         checkbox.isEnabled = isEnabled
-        item.view = checkbox
+
+        let leadingPadding: CGFloat = 8
+        let row = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        checkbox.frame = NSRect(
+            x: leadingPadding,
+            y: row.bounds.minY,
+            width: row.bounds.width - leadingPadding,
+            height: row.bounds.height
+        )
+        checkbox.autoresizingMask = [.width]
+        row.addSubview(checkbox)
+        item.view = row
         captureSourceMenu.addItem(item)
     }
 
     private func updateCaptureSourceCheckboxes() {
         for item in captureSourceMenu.items {
-            guard let checkbox = item.view as? CaptureSourceCheckbox else {
+            guard let checkbox =
+                item.view?.subviews.first as? CaptureSourceCheckbox
+            else {
                 continue
             }
             guard let bundleIdentifier = checkbox.bundleIdentifier else {
