@@ -4,38 +4,53 @@ import AppKit
 /// a glance and provides the only persistent control surface for the daemon
 /// (since we run as `.accessory` — no dock icon, no main window).
 @MainActor
-final class MenuBarController {
+final class MenuBarController: NSObject, NSMenuDelegate {
     private let statusItem: NSStatusItem
     private let stateLabel: NSMenuItem
     private let transcriptionLabel: NSMenuItem
+    private let captureSourceItem: NSMenuItem
+    private let captureSourceMenu: NSMenu
     private let toggleItem: NSMenuItem
+    private var captureApplications: [AudioApplication] = []
 
     var onToggle: (() -> Void)?
     var onOpenFolder: (() -> Void)?
     var onQuit: (() -> Void)?
+    var onMenuWillOpen: (() -> Void)?
+    var onCaptureSourceSelected: ((AudioApplication?) -> Void)?
 
-    init() {
+    override init() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        stateLabel = NSMenuItem(title: "idle", action: nil, keyEquivalent: "")
+        transcriptionLabel = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        captureSourceItem = NSMenuItem(
+            title: "Capture audio from",
+            action: nil,
+            keyEquivalent: ""
+        )
+        captureSourceMenu = NSMenu()
+        toggleItem = NSMenuItem(
+            title: "Start recording",
+            action: #selector(toggleClicked),
+            keyEquivalent: "r"
+        )
+        super.init()
 
         let menu = NSMenu()
         menu.autoenablesItems = false
+        menu.delegate = self
 
-        stateLabel = NSMenuItem(title: "idle", action: nil, keyEquivalent: "")
         stateLabel.isEnabled = false
         menu.addItem(stateLabel)
 
-        transcriptionLabel = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         transcriptionLabel.isEnabled = false
         transcriptionLabel.isHidden = true
         menu.addItem(transcriptionLabel)
 
         menu.addItem(.separator())
 
-        toggleItem = NSMenuItem(
-            title: "Start recording",
-            action: #selector(toggleClicked),
-            keyEquivalent: "r"
-        )
+        captureSourceItem.submenu = captureSourceMenu
+        menu.addItem(captureSourceItem)
         menu.addItem(toggleItem)
 
         let openFolder = NSMenuItem(
@@ -59,6 +74,7 @@ final class MenuBarController {
         }
 
         statusItem.menu = menu
+        updateCaptureSources([], selected: nil)
 
         if let button = statusItem.button {
             let image = Self.featherImage()
@@ -75,6 +91,7 @@ final class MenuBarController {
     func update(recording: Bool, elapsed: String?) {
         stateLabel.title = recording ? "● recording · \(elapsed ?? "0:00")" : "idle"
         toggleItem.title = recording ? "Stop recording" : "Start recording"
+        captureSourceItem.isEnabled = !recording
         statusItem.button?.contentTintColor = recording ? .systemRed : nil
     }
 
@@ -84,6 +101,67 @@ final class MenuBarController {
     func updateTranscription(_ text: String?) {
         transcriptionLabel.title = text ?? ""
         transcriptionLabel.isHidden = text == nil
+    }
+
+    func updateCaptureSources(
+        _ applications: [AudioApplication],
+        selected: AudioApplication?
+    ) {
+        captureApplications = applications
+        captureSourceMenu.removeAllItems()
+
+        let allSystemAudio = NSMenuItem(
+            title: "All system audio",
+            action: #selector(captureSourceClicked),
+            keyEquivalent: ""
+        )
+        allSystemAudio.target = self
+        allSystemAudio.state = selected == nil ? .on : .off
+        captureSourceMenu.addItem(allSystemAudio)
+
+        if !applications.isEmpty {
+            captureSourceMenu.addItem(.separator())
+        }
+        for application in applications {
+            let item = NSMenuItem(
+                title: application.name,
+                action: #selector(captureSourceClicked),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = application.bundleIdentifier
+            item.state = application.bundleIdentifier == selected?.bundleIdentifier ? .on : .off
+            captureSourceMenu.addItem(item)
+        }
+
+        if let selected,
+           !applications.contains(where: {
+               $0.bundleIdentifier == selected.bundleIdentifier
+           })
+        {
+            captureSourceMenu.addItem(.separator())
+            let unavailable = NSMenuItem(
+                title: "\(selected.name) (unavailable)",
+                action: nil,
+                keyEquivalent: ""
+            )
+            unavailable.isEnabled = false
+            unavailable.state = .on
+            captureSourceMenu.addItem(unavailable)
+        } else if applications.isEmpty {
+            captureSourceMenu.addItem(.separator())
+            let empty = NSMenuItem(
+                title: "No audio applications available",
+                action: nil,
+                keyEquivalent: ""
+            )
+            empty.isEnabled = false
+            captureSourceMenu.addItem(empty)
+        }
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        onMenuWillOpen?()
     }
 
     // Inlined Lucide feather SVG. Keeping it in source means the executable
@@ -111,4 +189,15 @@ final class MenuBarController {
     @objc private func toggleClicked() { onToggle?() }
     @objc private func openFolderClicked() { onOpenFolder?() }
     @objc private func quitClicked() { onQuit?() }
+
+    @objc private func captureSourceClicked(_ sender: NSMenuItem) {
+        guard let bundleIdentifier = sender.representedObject as? String else {
+            onCaptureSourceSelected?(nil)
+            return
+        }
+        let application = captureApplications.first {
+            $0.bundleIdentifier == bundleIdentifier
+        }
+        onCaptureSourceSelected?(application)
+    }
 }

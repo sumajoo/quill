@@ -24,11 +24,14 @@ transcription speed.
 ## How to use
 
 1. **Run it** (`quill` in a terminal, or the LaunchAgent).
-2. **Click the feather in the menu bar → Start recording.** First use prompts
+2. **Optionally choose Capture audio from** in the menu to record one running
+   app instead of every sound your Mac plays. **All system audio** preserves
+   the default behavior.
+3. **Click the feather in the menu bar → Start recording.** First use prompts
    for microphone and System Audio Recording permissions. While recording, the
    icon turns red with a running elapsed counter, and macOS shows the purple
    recording indicator.
-3. **Click → Stop recording** when the meeting ends. Transcription starts
+4. **Click → Stop recording** when the meeting ends. Transcription starts
    automatically (the menu shows progress); a notification fires when the
    transcript is ready.
 
@@ -116,9 +119,12 @@ quill install --uninstall
 
 ## Gotchas
 
-- A global tap records *everything* the Mac plays — notification dings,
-  music, all of it. Don't play Spotify during meetings (or ask for a
-  per-process picker if it bothers you).
+- **All system audio** records everything the Mac plays — notification dings,
+  music, all of it. Choose a single running app from **Capture audio from**
+  before recording to keep unrelated audio out of the system track.
+- App-scoped capture follows the audio processes available when recording
+  starts. If the selected app fully restarts during a meeting, start a new
+  recording so quill can resolve its new processes.
 - If recordings come out silent, check System Settings → Privacy & Security →
   Screen & System Audio Recording.
 - Parakeet v2 is English-only. Other languages will come with the Whisper

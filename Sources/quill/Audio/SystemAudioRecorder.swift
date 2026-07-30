@@ -42,10 +42,19 @@ final class SystemAudioRecorder {
     /// Start capturing system audio, encoding AAC into `url` (use a .caf
     /// extension — CAF needs no finalization pass, so a crash mid-meeting
     /// loses nothing already written).
-    func start(writingTo url: URL) throws {
+    func start(
+        writingTo url: URL,
+        capture selection: SystemAudioCaptureSelection = .allSystem
+    ) throws {
         guard !isRecording else { return }
 
-        let description = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
+        let description: CATapDescription
+        switch selection {
+        case .allSystem:
+            description = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
+        case .application(_, let processObjectIDs):
+            description = CATapDescription(stereoMixdownOfProcesses: processObjectIDs)
+        }
         description.name = "quill system tap"
         description.isPrivate = true
         description.muteBehavior = .unmuted

@@ -82,6 +82,7 @@ final class AppController {
     private let menuBar = MenuBarController()
     private let transcription = TranscriptionCoordinator()
     private var session: RecordingSession?
+    private var selectedCaptureApplication: AudioApplication?
     private var ticker: Timer?
 
     init(root: URL) {
@@ -89,7 +90,13 @@ final class AppController {
         menuBar.onToggle = { [weak self] in self?.toggle() }
         menuBar.onOpenFolder = { [weak self] in self?.openFolder() }
         menuBar.onQuit = { [weak self] in self?.shutdown() }
+        menuBar.onMenuWillOpen = { [weak self] in self?.refreshCaptureSources() }
+        menuBar.onCaptureSourceSelected = { [weak self] application in
+            self?.selectedCaptureApplication = application
+            self?.refreshCaptureSources()
+        }
         menuBar.update(recording: false, elapsed: nil)
+        refreshCaptureSources()
 
         Task { [transcription, root] in
             await transcription.setStatusHandler { status in
@@ -117,7 +124,13 @@ final class AppController {
 
     private func startSession() {
         do {
-            let newSession = try RecordingSession(root: root)
+            let captureSelection = try AudioProcessCatalog.selection(
+                for: selectedCaptureApplication
+            )
+            let newSession = try RecordingSession(
+                root: root,
+                systemAudioCapture: captureSelection
+            )
             try newSession.start()
             session = newSession
             FileHandle.standardError.write(Data("● recording → \(newSession.dir.path)\n".utf8))
@@ -173,6 +186,20 @@ final class AppController {
     private func openFolder() {
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         NSWorkspace.shared.open(root)
+    }
+
+    private func refreshCaptureSources() {
+        do {
+            menuBar.updateCaptureSources(
+                try AudioProcessCatalog.applications(),
+                selected: selectedCaptureApplication
+            )
+        } catch {
+            FileHandle.standardError.write(Data(
+                "audio application discovery failed: \(error)\n".utf8
+            ))
+            menuBar.updateCaptureSources([], selected: selectedCaptureApplication)
+        }
     }
 
     private static func format(_ interval: TimeInterval) -> String {

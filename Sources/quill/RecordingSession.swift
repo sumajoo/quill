@@ -10,6 +10,7 @@ final class RecordingSession {
 
     private let mic = MicRecorder()
     private let system = SystemAudioRecorder()
+    private let systemAudioCapture: SystemAudioCaptureSelection
 
     private static let folderFormat: DateFormatter = {
         let f = DateFormatter()
@@ -20,7 +21,11 @@ final class RecordingSession {
 
     /// Create the session folder under `root` (yyyy.MM.dd-HHmm, suffixed on
     /// collision) without starting capture yet.
-    init(root: URL) throws {
+    init(
+        root: URL,
+        systemAudioCapture: SystemAudioCaptureSelection = .allSystem
+    ) throws {
+        self.systemAudioCapture = systemAudioCapture
         let base = Self.folderFormat.string(from: startedAt)
         var candidate = root.appendingPathComponent(base, isDirectory: true)
         var n = 2
@@ -35,7 +40,10 @@ final class RecordingSession {
     /// Start both tracks. If the mic fails after the system tap started, the
     /// tap is torn down so we never run half a session silently.
     func start() throws {
-        try system.start(writingTo: dir.appendingPathComponent("system.caf"))
+        try system.start(
+            writingTo: dir.appendingPathComponent("system.caf"),
+            capture: systemAudioCapture
+        )
         do {
             try mic.start(writingTo: dir.appendingPathComponent("mic.caf"))
         } catch {
@@ -67,6 +75,7 @@ final class RecordingSession {
                 "mic": Int(micStart.timeIntervalSince(earliest) * 1000),
                 "system": Int(systemStart.timeIntervalSince(earliest) * 1000),
             ],
+            "system_audio_capture": systemAudioCapture.metadata,
         ]
         if let data = try? JSONSerialization.data(
             withJSONObject: meta,
