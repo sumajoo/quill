@@ -1,5 +1,32 @@
 import AppKit
 
+@MainActor
+private final class CaptureSourceCheckbox: NSButton {
+    let bundleIdentifier: String?
+
+    init(
+        title: String,
+        bundleIdentifier: String?,
+        target: AnyObject,
+        action: Selector
+    ) {
+        self.bundleIdentifier = bundleIdentifier
+        super.init(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        self.title = title
+        self.target = target
+        self.action = action
+        setButtonType(.switch)
+        font = NSFont.menuFont(ofSize: 0)
+        focusRingType = .none
+        autoresizingMask = [.width]
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is unavailable")
+    }
+}
+
 /// Status bar item in the top-right of the menu bar. Shows recording state at
 /// a glance and provides the only persistent control surface for the daemon
 /// (since we run as `.accessory` — no dock icon, no main window).
@@ -12,12 +39,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let captureSourceMenu: NSMenu
     private let toggleItem: NSMenuItem
     private var captureApplications: [AudioApplication] = []
+    private var selectedCaptureApplications: [AudioApplication] = []
 
     var onToggle: (() -> Void)?
     var onOpenFolder: (() -> Void)?
     var onQuit: (() -> Void)?
     var onMenuWillOpen: (() -> Void)?
-    var onCaptureSourceSelected: ((AudioApplication?) -> Void)?
+    var onCaptureSourcesChanged: (([AudioApplication]) -> Void)?
 
     override init() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -74,7 +102,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
 
         statusItem.menu = menu
-        updateCaptureSources([], selected: nil)
+        updateCaptureSources([], selected: [])
 
         if let button = statusItem.button {
             let image = Self.featherImage()
@@ -105,49 +133,46 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func updateCaptureSources(
         _ applications: [AudioApplication],
-        selected: AudioApplication?
+        selected: [AudioApplication]
     ) {
         captureApplications = applications
+        selectedCaptureApplications = selected
         captureSourceMenu.removeAllItems()
 
-        let allSystemAudio = NSMenuItem(
+        addCaptureSourceCheckbox(
             title: "All system audio",
-            action: #selector(captureSourceClicked),
-            keyEquivalent: ""
+            bundleIdentifier: nil,
+            state: selected.isEmpty ? .on : .off
         )
-        allSystemAudio.target = self
-        allSystemAudio.state = selected == nil ? .on : .off
-        captureSourceMenu.addItem(allSystemAudio)
 
         if !applications.isEmpty {
             captureSourceMenu.addItem(.separator())
         }
         for application in applications {
-            let item = NSMenuItem(
+            addCaptureSourceCheckbox(
                 title: application.name,
-                action: #selector(captureSourceClicked),
-                keyEquivalent: ""
+                bundleIdentifier: application.bundleIdentifier,
+                state: selected.contains {
+                    $0.bundleIdentifier == application.bundleIdentifier
+                } ? .on : .off
             )
-            item.target = self
-            item.representedObject = application.bundleIdentifier
-            item.state = application.bundleIdentifier == selected?.bundleIdentifier ? .on : .off
-            captureSourceMenu.addItem(item)
         }
 
-        if let selected,
-           !applications.contains(where: {
-               $0.bundleIdentifier == selected.bundleIdentifier
-           })
-        {
+        let unavailableSelections = selected.filter { selectedApplication in
+            !applications.contains {
+                $0.bundleIdentifier == selectedApplication.bundleIdentifier
+            }
+        }
+        if !unavailableSelections.isEmpty {
             captureSourceMenu.addItem(.separator())
-            let unavailable = NSMenuItem(
-                title: "\(selected.name) (unavailable)",
-                action: nil,
-                keyEquivalent: ""
-            )
-            unavailable.isEnabled = false
-            unavailable.state = .on
-            captureSourceMenu.addItem(unavailable)
+            for application in unavailableSelections {
+                addCaptureSourceCheckbox(
+                    title: "\(application.name) (unavailable)",
+                    bundleIdentifier: application.bundleIdentifier,
+                    state: .on,
+                    isEnabled: false
+                )
+            }
         } else if applications.isEmpty {
             captureSourceMenu.addItem(.separator())
             let empty = NSMenuItem(
@@ -190,14 +215,67 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     @objc private func openFolderClicked() { onOpenFolder?() }
     @objc private func quitClicked() { onQuit?() }
 
-    @objc private func captureSourceClicked(_ sender: NSMenuItem) {
-        guard let bundleIdentifier = sender.representedObject as? String else {
-            onCaptureSourceSelected?(nil)
+    private func addCaptureSourceCheckbox(
+        title: String,
+        bundleIdentifier: String?,
+        state: NSControl.StateValue,
+        isEnabled: Bool = true
+    ) {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let checkbox = CaptureSourceCheckbox(
+            title: title,
+            bundleIdentifier: bundleIdentifier,
+            target: self,
+            action: #selector(captureSourceCheckboxClicked)
+        )
+        checkbox.state = state
+        checkbox.isEnabled = isEnabled
+        item.view = checkbox
+        captureSourceMenu.addItem(item)
+    }
+
+    private func updateCaptureSourceCheckboxes() {
+        for item in captureSourceMenu.items {
+            guard let checkbox = item.view as? CaptureSourceCheckbox else {
+                continue
+            }
+            guard let bundleIdentifier = checkbox.bundleIdentifier else {
+                checkbox.state = selectedCaptureApplications.isEmpty ? .on : .off
+                continue
+            }
+            checkbox.state = selectedCaptureApplications.contains {
+                $0.bundleIdentifier == bundleIdentifier
+            } ? .on : .off
+        }
+    }
+
+    @objc private func captureSourceCheckboxClicked(
+        _ sender: CaptureSourceCheckbox
+    ) {
+        guard let bundleIdentifier = sender.bundleIdentifier else {
+            selectedCaptureApplications = []
+            updateCaptureSourceCheckboxes()
+            onCaptureSourcesChanged?([])
             return
         }
-        let application = captureApplications.first {
+        guard let application = captureApplications.first(where: {
             $0.bundleIdentifier == bundleIdentifier
+        }) else {
+            updateCaptureSourceCheckboxes()
+            return
         }
-        onCaptureSourceSelected?(application)
+
+        if sender.state == .on {
+            selectedCaptureApplications.removeAll {
+                $0.bundleIdentifier == bundleIdentifier
+            }
+            selectedCaptureApplications.append(application)
+        } else {
+            selectedCaptureApplications.removeAll {
+                $0.bundleIdentifier == bundleIdentifier
+            }
+        }
+        updateCaptureSourceCheckboxes()
+        onCaptureSourcesChanged?(selectedCaptureApplications)
     }
 }

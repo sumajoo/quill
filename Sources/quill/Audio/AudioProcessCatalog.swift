@@ -26,11 +26,14 @@ enum AudioProcessGrouping {
     }
 
     static func processObjectIDs(
-        for application: AudioApplication,
+        for applications: [AudioApplication],
         in snapshots: [AudioProcessSnapshot]
     ) -> [AudioObjectID] {
-        snapshots
-            .filter { $0.application.bundleIdentifier == application.bundleIdentifier }
+        let selectedBundleIdentifiers = Set(applications.map(\.bundleIdentifier))
+        return snapshots
+            .filter {
+                selectedBundleIdentifiers.contains($0.application.bundleIdentifier)
+            }
             .map(\.objectID)
             .sorted()
     }
@@ -53,17 +56,21 @@ enum AudioApplicationPaths {
 
 enum SystemAudioCaptureSelection: Sendable {
     case allSystem
-    case application(AudioApplication, processObjectIDs: [AudioObjectID])
+    case applications([AudioApplication], processObjectIDs: [AudioObjectID])
 
     var metadata: [String: Any] {
         switch self {
         case .allSystem:
             return ["mode": "all_system"]
-        case .application(let application, _):
+        case .applications(let applications, _):
             return [
-                "mode": "application",
-                "application_name": application.name,
-                "bundle_identifier": application.bundleIdentifier,
+                "mode": "applications",
+                "applications": applications.map { application in
+                    [
+                        "name": application.name,
+                        "bundle_identifier": application.bundleIdentifier,
+                    ]
+                },
             ]
         }
     }
@@ -73,14 +80,17 @@ enum SystemAudioCaptureSelection: Sendable {
 enum AudioProcessCatalog {
     enum CatalogError: Error, CustomStringConvertible {
         case processListUnavailable(OSStatus)
-        case applicationUnavailable(String)
+        case applicationsUnavailable([String])
 
         var description: String {
             switch self {
             case .processListUnavailable(let status):
                 return "couldn't list audio applications (OSStatus \(status))"
-            case .applicationUnavailable(let name):
-                return "\(name) isn't currently available for audio capture"
+            case .applicationsUnavailable(let names):
+                let joinedNames = names.joined(separator: ", ")
+                return names.count == 1
+                    ? "\(joinedNames) isn't currently available for audio capture"
+                    : "\(joinedNames) aren't currently available for audio capture"
             }
         }
     }
@@ -90,18 +100,29 @@ enum AudioProcessCatalog {
     }
 
     static func selection(
-        for application: AudioApplication?
+        for applications: [AudioApplication]
     ) throws -> SystemAudioCaptureSelection {
-        guard let application else { return .allSystem }
+        guard !applications.isEmpty else { return .allSystem }
 
-        let processObjectIDs = AudioProcessGrouping.processObjectIDs(
-            for: application,
-            in: try snapshots()
-        )
-        guard !processObjectIDs.isEmpty else {
-            throw CatalogError.applicationUnavailable(application.name)
+        let snapshots = try snapshots()
+        let unavailableApplications = applications.filter { application in
+            !snapshots.contains {
+                $0.application.bundleIdentifier == application.bundleIdentifier
+            }
         }
-        return .application(application, processObjectIDs: processObjectIDs)
+        guard unavailableApplications.isEmpty else {
+            throw CatalogError.applicationsUnavailable(
+                unavailableApplications.map(\.name)
+            )
+        }
+        let processObjectIDs = AudioProcessGrouping.processObjectIDs(
+            for: applications,
+            in: snapshots
+        )
+        return .applications(
+            applications,
+            processObjectIDs: processObjectIDs
+        )
     }
 
     private static func snapshots() throws -> [AudioProcessSnapshot] {

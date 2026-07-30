@@ -82,7 +82,7 @@ final class AppController {
     private let menuBar = MenuBarController()
     private let transcription = TranscriptionCoordinator()
     private var session: RecordingSession?
-    private var selectedCaptureApplication: AudioApplication?
+    private var selectedCaptureApplications: [AudioApplication] = []
     private var ticker: Timer?
 
     init(root: URL) {
@@ -91,9 +91,8 @@ final class AppController {
         menuBar.onOpenFolder = { [weak self] in self?.openFolder() }
         menuBar.onQuit = { [weak self] in self?.shutdown() }
         menuBar.onMenuWillOpen = { [weak self] in self?.refreshCaptureSources() }
-        menuBar.onCaptureSourceSelected = { [weak self] application in
-            self?.selectedCaptureApplication = application
-            self?.refreshCaptureSources()
+        menuBar.onCaptureSourcesChanged = { [weak self] applications in
+            self?.selectedCaptureApplications = applications
         }
         menuBar.update(recording: false, elapsed: nil)
         refreshCaptureSources()
@@ -125,7 +124,7 @@ final class AppController {
     private func startSession() {
         do {
             let captureSelection = try AudioProcessCatalog.selection(
-                for: selectedCaptureApplication
+                for: selectedCaptureApplications
             )
             let newSession = try RecordingSession(
                 root: root,
@@ -192,13 +191,13 @@ final class AppController {
         do {
             menuBar.updateCaptureSources(
                 try AudioProcessCatalog.applications(),
-                selected: selectedCaptureApplication
+                selected: selectedCaptureApplications
             )
         } catch {
             FileHandle.standardError.write(Data(
                 "audio application discovery failed: \(error)\n".utf8
             ))
-            menuBar.updateCaptureSources([], selected: selectedCaptureApplication)
+            menuBar.updateCaptureSources([], selected: selectedCaptureApplications)
         }
     }
 

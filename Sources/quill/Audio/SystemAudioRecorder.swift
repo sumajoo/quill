@@ -52,7 +52,7 @@ final class SystemAudioRecorder {
         switch selection {
         case .allSystem:
             description = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
-        case .application(_, let processObjectIDs):
+        case .applications(_, let processObjectIDs):
             description = CATapDescription(stereoMixdownOfProcesses: processObjectIDs)
         }
         description.name = "quill system tap"

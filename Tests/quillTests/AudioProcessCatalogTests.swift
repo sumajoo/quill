@@ -26,9 +26,9 @@ struct AudioProcessCatalogTests {
         )
         #expect(
             AudioProcessGrouping.processObjectIDs(
-                for: browser,
+                for: [browser, meeting],
                 in: snapshots
-            ) == [20, 30]
+            ) == [10, 20, 30]
         )
     }
 
@@ -52,15 +52,20 @@ struct AudioProcessCatalogTests {
             bundleIdentifier: "com.example.meeting",
             name: "Meeting"
         )
-        let metadata = SystemAudioCaptureSelection.application(
-            application,
+        let secondApplication = AudioApplication(
+            bundleIdentifier: "com.example.browser",
+            name: "Browser"
+        )
+        let metadata = SystemAudioCaptureSelection.applications(
+            [application, secondApplication],
             processObjectIDs: [42]
         ).metadata
 
-        #expect(metadata["mode"] as? String == "application")
-        #expect(metadata["application_name"] as? String == "Meeting")
+        #expect(metadata["mode"] as? String == "applications")
+        let applications = metadata["applications"] as? [[String: String]]
+        #expect(applications?.count == 2)
         #expect(
-            metadata["bundle_identifier"] as? String
+            applications?.first?["bundle_identifier"]
                 == "com.example.meeting"
         )
         #expect(
